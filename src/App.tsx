@@ -5,6 +5,8 @@ import { WorkPage } from './pages/WorkPage';
 import { ImportPage } from './pages/ImportPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { PrintPage } from './pages/PrintPage';
+import { CodexPage } from './codex/CodexPage';
+import { CodexEntryPage } from './codex/CodexEntryPage';
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { isAdmin, authRequired, login, logout } = useAdmin();
@@ -34,6 +36,8 @@ export function App() {
           <Routes>
             <Route path="/" element={<Library />} />
             <Route path="/oeuvre/:id" element={<WorkPage />} />
+            <Route path="/oeuvre/:id/codex" element={<CodexPage />} />
+            <Route path="/oeuvre/:id/codex/:entryId" element={<CodexEntryPage />} />
             <Route path="/importer" element={<ImportPage />} />
             <Route path="/lire/:id" element={<ReaderPage />} />
             <Route path="/imprimer/:kind/:id" element={<PrintPage />} />

@@ -1,4 +1,4 @@
-import type { Volume, VolumeMeta, Work } from './types';
+import type { CodexEntry, Volume, VolumeMeta, Work } from './types';
 
 const PW_KEY = 'dreamy:admin';
 export const getPassword = () => { try { return sessionStorage.getItem(PW_KEY) || ''; } catch { return ''; } };
@@ -26,6 +26,11 @@ export const api = {
   volume: (id: string) => req<Volume>('GET', `/api/volumes/${id}`),
   updateVolume: (id: string, b: object) => req<VolumeMeta>('PATCH', `/api/volumes/${id}`, b),
   deleteVolume: (id: string) => req('DELETE', `/api/volumes/${id}`),
+  codex: (workId: string) => req<CodexEntry[]>('GET', `/api/works/${workId}/codex`),
+  createCodex: (workId: string, b: Partial<CodexEntry> & { imageDataUrl?: string }) => req<CodexEntry>('POST', `/api/works/${workId}/codex`, b),
+  createCodexMany: (workId: string, list: Partial<CodexEntry>[]) => req<CodexEntry[]>('POST', `/api/works/${workId}/codex`, list),
+  updateCodex: (id: string, b: Partial<CodexEntry> & { imageDataUrl?: string; removeImage?: boolean }) => req<CodexEntry>('PATCH', `/api/codex/${id}`, b),
+  deleteCodex: (id: string) => req('DELETE', `/api/codex/${id}`),
 };
 
 export const fileToDataUrl = (f: File) => new Promise<string>((ok, ko) => {

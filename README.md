@@ -24,6 +24,16 @@ peut contenir plusieurs **tomes**, et se lit dans un **livre dont on tourne vrai
   - le sommaire du document est ignoré (le livre génère le sien) ;
   - le texte avant le premier chapitre devient l'avant-propos ;
   - pour un PDF, titres et paragraphes sont reconstitués à partir des tailles de police ; en-têtes et pieds de page répétés sont retirés.
+- **Codex de l'univers** (bouton « 📜 Codex » sur la fiche de l'œuvre) :
+  - fiches **personnages, lieux, factions, objets & projets, événements**, avec portrait, surnoms, résumé,
+    caractéristiques, description et relations entre fiches ;
+  - **apparitions calculées automatiquement** chapitre par chapitre, avec lien direct vers le chapitre ;
+  - **chronologie** des événements ;
+  - « **Détecter dans le texte** » : repère les noms propres fréquents des tomes et crée leurs fiches en un clic ;
+  - **anti-spoilers** : une fiche peut n'être révélée qu'à partir d'un chapitre ; elle reste floutée tant que le lecteur
+    n'y est pas arrivé ;
+  - **dans le lecteur**, les noms deviennent cliquables (première mention de chaque page) et ouvrent une carte du
+    personnage sans quitter la page ; bouton 📜 pour désactiver ces liens.
 - **Export PDF** d'un tome ou d'une œuvre entière (bouton « ⬇ PDF » sur la fiche, « PDF » sous un tome, ⬇ dans le lecteur) :
   formats A5 (livre), Poche ou A4, au choix du thème, avec une option « économie d'encre » (pages blanches) pour imprimer.
   Le PDF reprend exactement la mise en page du lecteur (couverture, sommaire numéroté, chapitres, quatrième de couverture),

@@ -4,7 +4,9 @@ import { anchorKey, paginate, pageForAnchor, splitChapterTitle, type BookMeta, t
 import { pageSound } from './sound';
 import { pagesToHtml } from './book';
 import { ExportDialog } from '../components/ExportDialog';
-import type { VolumeContent } from '../types';
+import type { CodexEntry, VolumeContent } from '../types';
+import { codexType } from '../codex/codex';
+import { Link } from 'react-router-dom';
 import { THEMES, ensureThemeFonts, themeById } from '../themes';
 
 const RATIO = 1.42; // hauteur / largeur d'une page
@@ -36,15 +38,24 @@ interface Progress { anchor: string; page: number; total: number; at: number; cl
 
 const plainText = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
 
-interface Props { volumeId: string; content: VolumeContent; meta: BookMeta; theme: string; workTheme: string; onThemeChange: (t: string | null) => void; onClose: () => void }
+interface Props {
+  volumeId: string; workId: string; content: VolumeContent; meta: BookMeta; theme: string; workTheme: string;
+  codex: CodexEntry[]; startChapter?: number | null;
+  onThemeChange: (t: string | null) => void; onClose: () => void;
+}
 
-export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChange, onClose }: Props) {
+export function Reader({ volumeId, workId, content, meta, theme, workTheme, codex, startChapter, onThemeChange, onClose }: Props) {
   const [scale, setScale] = useState(() => storage.get('dreamy:fontScale', 1));
   const [sound, setSound] = useState(() => storage.get('dreamy:sound', true));
   const textScale = themeById(theme).textScale;
   const [dims, setDims] = useState(() => computeDims(scale, textScale));
   const [themeOpen, setThemeOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [codexLinks, setCodexLinks] = useState(() => storage.get('dreamy:codexLinks', true));
+  const [card, setCard] = useState<{ entry: CodexEntry; x: number; y: number } | null>(null);
+  const codexRef = useRef(codex);
+  codexRef.current = codex;
+  const startChapterRef = useRef(startChapter ?? null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const [page, setPage] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
@@ -79,11 +90,14 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
       // Toutes les polices doivent être chargées, sinon les mesures sont fausses (texte coupé en bas de page).
       await ensureThemeFonts(theme);
       if (cancelled) return;
-      const l = await paginate(content, meta, { width: dims.w, height: dims.h, fontSize: dims.fs, className: 'book-root', theme });
+      const l = await paginate(content, meta, {
+        width: dims.w, height: dims.h, fontSize: dims.fs, className: 'book-root', theme,
+        codex: codexLinks && codex.length ? { entries: codex, volume: meta.volumeNumber || 1 } : undefined,
+      });
       if (!cancelled) setLayout(l);
     })();
     return () => { cancelled = true; };
-  }, [content, meta, dims, theme]);
+  }, [content, meta, dims, theme, codex, codexLinks]);
 
   const pagesHtml = useMemo(() => (layout ? pagesToHtml(layout, meta, dims.spread) : ''), [layout, dims.spread, meta]);
 
@@ -98,7 +112,13 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
       return;
     }
     startClosedRef.current = false;
-    if (p && (anchorKey(p.anchor) || p.anchor === 'end')) {
+    const k = p ? anchorKey(p.anchor) : null;
+    if (k) {
+      // Chapitre le plus avancé atteint : sert à débloquer les fiches du codex (anti-spoiler).
+      const far = storage.get<{ chapter: number } | null>(`dreamy:furthest:${volumeId}`, null);
+      if (!far || k[0] > far.chapter) storage.set(`dreamy:furthest:${volumeId}`, { chapter: k[0] });
+    }
+    if (p && (k || p.anchor === 'end')) {
       anchorRef.current = p.anchor;
       storage.set(progressKey, { anchor: p.anchor, page: idx, total: layout.pages.length, at: Date.now(), closed: false });
     } else if (prev?.closed) storage.set(progressKey, { ...prev, closed: false });
@@ -116,7 +136,13 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
     el.style.height = `${dims.h}px`;
     el.innerHTML = pagesHtml;
     host.appendChild(el);
-    const start = startClosedRef.current ? 0 : Math.min(pageForAnchor(layout.pages, anchorRef.current), layout.pages.length - 1);
+    let start = startClosedRef.current ? 0 : Math.min(pageForAnchor(layout.pages, anchorRef.current), layout.pages.length - 1);
+    // Lien direct vers un chapitre (depuis le codex) : une seule fois.
+    if (startChapterRef.current !== null && layout.chapterStarts[startChapterRef.current] !== undefined) {
+      start = layout.chapterStarts[startChapterRef.current];
+      startChapterRef.current = null;
+      startClosedRef.current = false;
+    }
     const pf = new PageFlip(el, {
       width: dims.w, height: dims.h, size: 'fixed' as any,
       showCover: true, usePortrait: true, startPage: start,
@@ -129,6 +155,7 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
     pf.on('flip', (e) => {
       const idx = Number(e.data);
       setPage(idx);
+      setCard(null);
       saveProgressRef.current(idx);
     });
     pf.on('changeState', (e) => {
@@ -139,11 +166,18 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
     flipRef.current = pf;
 
     const onClick = (ev: MouseEvent) => {
+      const ref = (ev.target as HTMLElement).closest<HTMLElement>('.codex-ref');
+      if (ref) {
+        ev.preventDefault(); ev.stopPropagation();
+        const entry = codexRef.current.find((e) => e.id === ref.dataset.codex);
+        if (entry) { const r = ref.getBoundingClientRect(); setCard({ entry, x: r.left + r.width / 2, y: r.bottom }); }
+        return;
+      }
       const a = (ev.target as HTMLElement).closest('[data-goto-chapter]');
       if (a) { ev.preventDefault(); ev.stopPropagation(); pf.flip(layout.chapterStarts[Number(a.getAttribute('data-goto-chapter'))]); }
     };
     // Empêche page-flip de tourner la page quand on clique sur une entrée du sommaire.
-    const shield = (ev: Event) => { if ((ev.target as HTMLElement).closest('[data-goto-chapter]')) ev.stopPropagation(); };
+    const shield = (ev: Event) => { if ((ev.target as HTMLElement).closest('[data-goto-chapter], .codex-ref')) ev.stopPropagation(); };
     el.addEventListener('click', onClick, true);
     el.addEventListener('mousedown', shield, true);
     el.addEventListener('touchstart', shield, true);
@@ -169,6 +203,7 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (exportOpen) { if (e.key === 'Escape') setExportOpen(false); return; }
+      if (card && e.key === 'Escape') { setCard(null); return; }
       const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName);
       if (e.key === 'Escape') { if (tocOpen) setTocOpen(false); else if (themeOpen) setThemeOpen(false); else if (!typing) onClose(); return; }
       if (typing) return;
@@ -180,7 +215,7 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goto, layout, tocOpen, themeOpen, exportOpen, onClose]);
+  }, [goto, layout, tocOpen, themeOpen, exportOpen, card, onClose]);
 
   useEffect(() => { if (themeOpen) THEMES.forEach((t) => ensureThemeFonts(t.id)); }, [themeOpen]);
 
@@ -236,6 +271,7 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
           <button className="icon-btn" onClick={() => { setDrawerTab('toc'); setTocOpen(true); }} title="Sommaire et marque-pages">☰</button>
           <button className={`icon-btn ${visibleMarked.length ? 'active' : ''}`} onClick={toggleCurrent} disabled={!visible.some((v) => canBookmark(v.idx))} title={visibleMarked.length ? 'Retirer le marque-page (M)' : 'Ajouter un marque-page (M)'}>🔖</button>
           <button className="icon-btn" onClick={closeBook} disabled={isClosed} title="Fermer le livre">📕</button>
+          {codex.length > 0 && <button className={`icon-btn ${codexLinks ? 'active' : ''}`} onClick={() => { setCodexLinks(!codexLinks); storage.set('dreamy:codexLinks', !codexLinks); }} title={codexLinks ? 'Désactiver les liens du codex' : 'Activer les liens du codex (noms cliquables)'}>📜</button>}
           <button className="icon-btn" onClick={() => setThemeOpen(!themeOpen)} title="Thème">🎨</button>
           <button className="icon-btn" onClick={() => changeScale(-0.1)} title="Texte plus petit">A−</button>
           <button className="icon-btn" onClick={() => changeScale(0.1)} title="Texte plus grand">A+</button>
@@ -278,6 +314,25 @@ export function Reader({ volumeId, content, meta, theme, workTheme, onThemeChang
         </div>
         <span className="foot-page">{total ? `${page} / ${total - 1}` : ''}</span>
       </footer>
+
+      {card && (
+        <div className="popover-backdrop" onClick={() => setCard(null)}>
+          <div className="codex-card" data-theme={theme} onClick={(e) => e.stopPropagation()}
+            style={{ left: Math.max(12, Math.min(window.innerWidth - 332, card.x - 160)), top: card.y + 300 > window.innerHeight ? Math.max(12, card.y - 300) : card.y + 10 }}>
+            <div className="cc-head">
+              <div className="cc-portrait" style={card.entry.image ? { backgroundImage: `url('${card.entry.image}')` } : undefined}>{!card.entry.image && codexType(card.entry.type).icon}</div>
+              <div>
+                <small>{codexType(card.entry.type).label}</small>
+                <strong>{card.entry.name}</strong>
+                {card.entry.aliases.length > 0 && <em>alias {card.entry.aliases.join(', ')}</em>}
+              </div>
+            </div>
+            {card.entry.summary && <p>{card.entry.summary}</p>}
+            {card.entry.fields.length > 0 && <dl>{card.entry.fields.slice(0, 4).map((f, i) => <div key={i}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
+            <Link to={`/oeuvre/${workId}/codex/${card.entry.id}`} className="cc-more">Fiche complète →</Link>
+          </div>
+        </div>
+      )}
 
       {exportOpen && <ExportDialog kind="tome" id={volumeId} title={`${meta.workTitle}${meta.volumeNumber ? ` — Tome ${meta.volumeNumber}` : ''}`} theme={theme} onClose={() => setExportOpen(false)} />}
 

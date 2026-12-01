@@ -15,3 +15,17 @@ export interface Work {
   createdAt: string; updatedAt: string; volumes: VolumeMeta[];
 }
 export interface Volume extends VolumeMeta { content: VolumeContent; work: Omit<Work, 'volumes'> }
+
+export type CodexType = 'personnage' | 'lieu' | 'faction' | 'objet' | 'evenement' | 'autre';
+export interface CodexEntry {
+  id: string; workId: string; type: CodexType; name: string; aliases: string[];
+  summary: string; description: string; image: string | null;
+  fields: { label: string; value: string }[];
+  relations: { id: string; label: string }[];
+  date: string; order: number;
+  /** Les noms sont-ils rendus cliquables dans le lecteur ? */
+  link: boolean;
+  /** Fiche révélée à partir de ce chapitre (anti-spoiler). */
+  revealAt: { volume: number; chapter: number } | null;
+  createdAt: string; updatedAt: string;
+}

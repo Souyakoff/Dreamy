@@ -2,6 +2,8 @@
 import type { Block, VolumeContent } from '../types';
 import { sanitizeInto } from './sanitize';
 import { toRoman } from '../import/structure';
+import type { CodexEntry } from '../types';
+import { buildMatcher, isRevealed, keepFirstMentions, wrapMentions, type Matcher } from '../codex/codex';
 
 export type PageKind = 'cover' | 'blank' | 'title' | 'front' | 'toc' | 'text' | 'end' | 'back';
 export interface Page { kind: PageKind; body: string; chapter: number; opener?: boolean; anchor: string; hard?: boolean; endpaper?: boolean }
@@ -25,7 +27,7 @@ export function splitChapterTitle(t: string, i: number): { label: string; title:
   return { label: i >= 0 ? '' : '', title: t };
 }
 
-function blockEl(b: Block, first: boolean): HTMLElement {
+function blockEl(b: Block, first: boolean, matcher?: Matcher | null): HTMLElement {
   let el: HTMLElement;
   switch (b.t) {
     case 'h': el = document.createElement('h3'); el.className = 'scene'; break;
@@ -36,6 +38,7 @@ function blockEl(b: Block, first: boolean): HTMLElement {
     default: el = document.createElement('p'); if (first) el.className = 'first';
   }
   sanitizeInto(el, b.html);
+  if (matcher && b.t !== 'h') wrapMentions(el, matcher, first);
   return el;
 }
 
@@ -65,7 +68,11 @@ function splitAt(el: HTMLElement, pos: { node: Text; offset: number }): [Documen
   return [a.cloneContents(), b.cloneContents()];
 }
 
-export interface PaginateOptions { width: number; height: number; fontSize: number; className: string; theme: string }
+export interface PaginateOptions {
+  width: number; height: number; fontSize: number; className: string; theme: string;
+  /** Fiches du codex à rendre cliquables, et numéro du tome (pour l'anti-spoiler). */
+  codex?: { entries: CodexEntry[]; volume: number };
+}
 
 export async function paginate(content: VolumeContent, meta: BookMeta, opt: PaginateOptions): Promise<Layout> {
   // Conteneur de mesure hors écran, avec exactement le même CSS que les vraies pages.
@@ -189,6 +196,16 @@ export async function paginate(content: VolumeContent, meta: BookMeta, opt: Pagi
   pushPage();
   const tocEnd = pages.length;
 
+  // Codex : seules les fiches déjà révélées à ce chapitre deviennent cliquables (pas de spoiler).
+  const matchers = new Map<string, Matcher | null>();
+  const matcherFor = (chapter: number): Matcher | null => {
+    if (!opt.codex?.entries.length) return null;
+    const visible = opt.codex.entries.filter((e) => isRevealed(e, { volume: opt.codex!.volume, chapter }));
+    const key = visible.map((e) => e.id).join(',');
+    if (!matchers.has(key)) matchers.set(key, buildMatcher(visible));
+    return matchers.get(key)!;
+  };
+
   // Chapitres
   kind = 'text';
   for (let c = 0; c < content.chapters.length; c++) {
@@ -206,12 +223,13 @@ export async function paginate(content: VolumeContent, meta: BookMeta, opt: Pagi
     for (let b = 0; b < ch.blocks.length; b++) {
       const blk = ch.blocks[b];
       const isP = blk.t === 'p';
-      await flow(blockEl(blk, isP && firstPara), `${c}:${b}`);
+      await flow(blockEl(blk, isP && firstPara, matcherFor(c)), `${c}:${b}`);
       if (isP) firstPara = false;
     }
     pushPage();
   }
   document.body.removeChild(root);
+  if (opt.codex?.entries.length) for (const p of pages) if (p.kind === 'text') p.body = keepFirstMentions(p.body);
 
   // Numéros du sommaire
   for (let i = tocStart; i < tocEnd; i++) {

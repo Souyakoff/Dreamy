@@ -28,6 +28,8 @@ export function WorkPage() {
   const [editVol, setEditVol] = useState<VolumeMeta | null>(null);
   const [exporting, setExporting] = useState<{ kind: 'tome' | 'oeuvre'; id: string; title: string } | null>(null);
 
+  const [codexCount, setCodexCount] = useState<number | null>(null);
+  useEffect(() => { api.codex(id).then((l) => setCodexCount(l.length)).catch(() => setCodexCount(null)); }, [id]);
   const load = useCallback(() => api.work(id).then(setWork).catch((e) => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
 
@@ -71,6 +73,7 @@ export function WorkPage() {
             {vols.length > 0 && (resume
               ? <Link className="btn btn-gold" to={`/lire/${resume.v.id}`}>Reprendre le tome {toRoman(resume.v.number)} · p. {resume.p!.page}</Link>
               : <Link className="btn btn-gold" to={`/lire/${vols[0].id}`}>Commencer la lecture</Link>)}
+            <Link className="btn" to={`/oeuvre/${work.id}/codex`}>📜 Codex{codexCount ? ` (${codexCount})` : ''}</Link>
             {vols.length > 0 && <button className="btn" onClick={() => setExporting({ kind: 'oeuvre', id: work.id, title: `${work.title} — œuvre complète (${vols.length} tome${vols.length > 1 ? 's' : ''})` })}>⬇ PDF{vols.length > 1 ? ' de l’œuvre' : ''}</button>}
             <button className="btn" onClick={() => guard(() => nav(`/importer?work=${work.id}`))}>+ Ajouter un tome</button>
             <button className="btn" onClick={() => guard(() => setEditing(true))}>Modifier</button>

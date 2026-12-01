@@ -18,6 +18,7 @@ function writeAtomic(file, data) {
 
 let db = { works: [], volumes: [] };
 if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+db.codex ||= [];
 const save = () => writeAtomic(DB_FILE, JSON.stringify(db, null, 2));
 
 export const newId = () => crypto.randomBytes(6).toString('base64url');
@@ -83,6 +84,8 @@ export function deleteWork(id) {
   const w = db.works.find((x) => x.id === id);
   if (!w) return false;
   for (const v of db.volumes.filter((x) => x.workId === id)) deleteVolume(v.id, false);
+  for (const e of db.codex.filter((x) => x.workId === id)) removeCover(e.image);
+  db.codex = db.codex.filter((x) => x.workId !== id);
   removeCover(w.cover);
   db.works = db.works.filter((x) => x.id !== id);
   save();
@@ -148,5 +151,75 @@ export function deleteVolume(id, persist = true) {
   fs.rmSync(path.join(VOL_DIR, `${id}.json`), { force: true });
   db.volumes = db.volumes.filter((x) => x.id !== id);
   if (persist) save();
+  return true;
+}
+
+// ---------------------------------------------------------------- Codex
+export const CODEX_TYPES = ['personnage', 'lieu', 'faction', 'objet', 'evenement', 'autre'];
+const str = (v, max = 20000) => String(v ?? '').slice(0, max);
+
+function cleanEntry(body, prev = {}) {
+  const e = { ...prev };
+  if (body.name !== undefined) e.name = str(body.name, 200).trim() || 'Sans nom';
+  if (body.type !== undefined) e.type = CODEX_TYPES.includes(body.type) ? body.type : 'autre';
+  if (body.aliases !== undefined) e.aliases = (Array.isArray(body.aliases) ? body.aliases : []).map((a) => str(a, 120).trim()).filter(Boolean).slice(0, 30);
+  if (body.summary !== undefined) e.summary = str(body.summary, 500);
+  if (body.description !== undefined) e.description = str(body.description);
+  if (body.fields !== undefined) e.fields = (Array.isArray(body.fields) ? body.fields : []).map((f) => ({ label: str(f?.label, 80), value: str(f?.value, 500) })).filter((f) => f.label || f.value).slice(0, 40);
+  if (body.relations !== undefined) e.relations = (Array.isArray(body.relations) ? body.relations : []).map((r) => ({ id: str(r?.id, 40), label: str(r?.label, 80) })).filter((r) => r.id).slice(0, 60);
+  if (body.date !== undefined) e.date = str(body.date, 120);
+  if (body.order !== undefined) e.order = Number(body.order) || 0;
+  if (body.link !== undefined) e.link = body.link !== false;
+  // Révélé à partir de : { volume: n° de tome, chapter: index du chapitre } ou null
+  if (body.revealAt !== undefined) e.revealAt = body.revealAt && Number.isFinite(+body.revealAt.volume) ? { volume: +body.revealAt.volume, chapter: Math.max(0, +body.revealAt.chapter || 0) } : null;
+  return e;
+}
+
+export function listCodex(workId) {
+  return db.codex.filter((e) => e.workId === workId);
+}
+
+export function createCodexEntry(workId, body) {
+  if (!db.works.some((w) => w.id === workId)) return null;
+  const now = new Date().toISOString();
+  const e = cleanEntry({ type: 'personnage', aliases: [], summary: '', description: '', fields: [], relations: [], date: '', order: 0, link: true, revealAt: null, ...body },
+    { id: newId(), workId, image: null, createdAt: now, updatedAt: now });
+  if (body.imageDataUrl) e.image = saveCover(body.imageDataUrl);
+  db.codex.push(e);
+  save();
+  return e;
+}
+
+/** Création en lot (détection automatique des noms). */
+export function createCodexEntries(workId, list) {
+  if (!db.works.some((w) => w.id === workId)) return null;
+  const now = new Date().toISOString();
+  const out = (Array.isArray(list) ? list : []).slice(0, 200).map((body) => cleanEntry({ type: 'personnage', aliases: [], summary: '', description: '', fields: [], relations: [], date: '', order: 0, link: true, revealAt: null, ...body },
+    { id: newId(), workId, image: null, createdAt: now, updatedAt: now }));
+  db.codex.push(...out);
+  save();
+  return out;
+}
+
+export function updateCodexEntry(id, body) {
+  const i = db.codex.findIndex((e) => e.id === id);
+  if (i < 0) return null;
+  const e = cleanEntry(body, db.codex[i]);
+  e.updatedAt = new Date().toISOString();
+  if (body.imageDataUrl) e.image = saveCover(body.imageDataUrl, e.image);
+  if (body.removeImage) { removeCover(e.image); e.image = null; }
+  db.codex[i] = e;
+  save();
+  return e;
+}
+
+export function deleteCodexEntry(id) {
+  const e = db.codex.find((x) => x.id === id);
+  if (!e) return false;
+  removeCover(e.image);
+  db.codex = db.codex.filter((x) => x.id !== id);
+  // Retire les relations qui pointaient vers cette fiche.
+  for (const o of db.codex) if (o.relations?.some((r) => r.id === id)) o.relations = o.relations.filter((r) => r.id !== id);
+  save();
   return true;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import type { Volume } from '../types';
+import type { CodexEntry, Volume } from '../types';
 import { Reader } from '../reader/Reader';
 import { buildMeta } from '../reader/book';
 import type { BookMeta } from '../reader/paginate';
@@ -13,6 +13,10 @@ export function ReaderPage() {
   const [vol, setVol] = useState<Volume | null>(null);
   const [error, setError] = useState('');
   useEffect(() => { setVol(null); api.volume(id).then(setVol).catch((e) => setError(e.message)); }, [id]);
+  const [params] = useSearchParams();
+  const startChapter = params.get('chapitre') !== null ? Number(params.get('chapitre')) : null;
+  const [codex, setCodex] = useState<CodexEntry[] | null>(null);
+  useEffect(() => { if (vol) api.codex(vol.workId).then(setCodex).catch(() => setCodex([])); }, [vol]);
 
   // Thème : celui de l'œuvre, sauf si le lecteur en a choisi un autre pour cette œuvre.
   const workTheme = vol ? resolveTheme(vol.work) : 'classique';
@@ -34,6 +38,6 @@ export function ReaderPage() {
   }, []);
 
   if (error) return <div className="empty"><h2>Tome introuvable</h2><p>{error}</p><Link to="/">Retour</Link></div>;
-  if (!vol || !meta) return <div className="reader"><div className="paginating">Ouverture du livre…</div></div>;
-  return <Reader volumeId={vol.id} content={vol.content} meta={meta} theme={theme} workTheme={workTheme} onThemeChange={changeTheme} onClose={() => nav(`/oeuvre/${vol.workId}`)} />;
+  if (!vol || !meta || !codex) return <div className="reader"><div className="paginating">Ouverture du livre…</div></div>;
+  return <Reader volumeId={vol.id} workId={vol.workId} codex={codex} startChapter={startChapter} content={vol.content} meta={meta} theme={theme} workTheme={workTheme} onThemeChange={changeTheme} onClose={() => nav(`/oeuvre/${vol.workId}`)} />;
 }
