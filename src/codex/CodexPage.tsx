@@ -75,7 +75,8 @@ export function CodexPage() {
         <>
           <nav className="codex-tabs">
             <button className={tab === 'all' ? 'active' : ''} onClick={() => setTab('all')}>Tout <small>{entries.length}</small></button>
-            {CODEX_TYPES.filter((t) => counts.get(t.id)).map((t) => (
+            {/* La chronologie reste toujours accessible, même vide. */}
+            {CODEX_TYPES.filter((t) => counts.get(t.id) || t.id === 'evenement').map((t) => (
               <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>{t.icon} {t.plural} <small>{counts.get(t.id)}</small></button>
             ))}
           </nav>
@@ -87,7 +88,14 @@ export function CodexPage() {
             </label>
           </div>
 
-          {tab === 'evenement' ? (
+          {tab === 'evenement' && !list.length && !q ? (
+            <div className="codex-empty panel">
+              <h2>📅 La chronologie de ton univers</h2>
+              <p>Ajoute les grands événements de ton histoire (la guerre, une bataille, la découverte d’un bunker…) avec leur date ou leur époque : ils s’affichent ici dans l’ordre, sur une frise.</p>
+              <p className="muted">Astuce : le champ « Ordre » permet de classer les événements dont la date est floue (« Avant-guerre », « Jour 4 »…).</p>
+              <button className="btn btn-gold big" onClick={() => guard(() => setEditing('new'))}>+ Ajouter un événement</button>
+            </div>
+          ) : tab === 'evenement' ? (
             <ol className="timeline">
               {list.map((e) => (
                 <li key={e.id} className={locked(e) ? 'locked' : ''}>
