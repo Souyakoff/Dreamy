@@ -37,7 +37,9 @@ api.get('/works/:id/codex', wrap((req) => store.getWork(req.params.id) && store.
 api.post('/works/:id/codex', admin, wrap((req) => (Array.isArray(req.body) ? store.createCodexEntries(req.params.id, req.body) : store.createCodexEntry(req.params.id, req.body))));
 api.patch('/codex/:id', admin, wrap((req) => store.updateCodexEntry(req.params.id, req.body)));
 api.delete('/codex/:id', admin, wrap((req) => store.deleteCodexEntry(req.params.id) && { ok: true }));
-api.get('/volumes/:id', wrap((req) => store.getVolume(req.params.id)));
+api.get('/volumes/:id', wrap((req) => (req.query.version ? store.getHistoryContent(req.params.id, String(req.query.version)) : store.getVolume(req.params.id))));
+api.get('/volumes/:id/history', wrap((req) => store.getHistory(req.params.id)));
+api.post('/volumes/:id/restore/:hid', admin, wrap((req) => store.restoreVersion(req.params.id, req.params.hid)));
 api.patch('/volumes/:id', admin, wrap((req) => store.updateVolume(req.params.id, req.body)));
 api.delete('/volumes/:id', admin, wrap((req) => store.deleteVolume(req.params.id) && { ok: true }));
 

@@ -8,6 +8,20 @@ export interface VolumeMeta {
   title: string; subtitle: string; summary: string; version: string;
   cover: string | null; words: number; chapterCount: number;
   createdAt: string; updatedAt: string;
+  /** Date de dernière modification du texte, et état de chaque chapitre. */
+  contentUpdatedAt?: string;
+  chapterInfo?: ChapterInfo[];
+  lastChanges?: VersionChanges | null;
+  versions?: number;
+}
+export interface ChapterInfo { title: string; hash: string; updatedAt: string; status: 'nouveau' | 'modifié' | null }
+export interface VersionChanges {
+  at: string; fromVersion: string; toVersion: string; reason: string;
+  added: string[]; modified: string[]; removed: string[]; frontChanged: boolean; wordsDelta: number;
+}
+export interface VersionEntry {
+  id: string; version: string; savedAt: string; contentDate: string; reason: string;
+  words: number; chapterCount: number; changes: VersionChanges | null;
 }
 export interface Work {
   id: string; title: string; author: string; fandom: string; summary: string;

@@ -6,9 +6,10 @@ import crypto from 'node:crypto';
 export const DATA_DIR = process.env.DATA_DIR || path.resolve('data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const VOL_DIR = path.join(DATA_DIR, 'volumes');
+const HISTORY_DIR = path.join(DATA_DIR, 'history');
 export const COVER_DIR = path.join(DATA_DIR, 'covers');
 
-for (const d of [DATA_DIR, VOL_DIR, COVER_DIR]) fs.mkdirSync(d, { recursive: true });
+for (const d of [DATA_DIR, VOL_DIR, COVER_DIR, HISTORY_DIR]) fs.mkdirSync(d, { recursive: true });
 
 function writeAtomic(file, data) {
   const tmp = `${file}.${process.pid}.tmp`;
@@ -52,8 +53,9 @@ export function listWorks() {
   return db.works.map((w) => ({ ...w, volumes: volumesOf(w.id) }));
 }
 
+const publicVolume = ({ history, ...v }) => ({ ...v, versions: (history || []).length });
 function volumesOf(workId) {
-  return db.volumes.filter((v) => v.workId === workId).sort((a, b) => a.number - b.number);
+  return db.volumes.filter((v) => v.workId === workId).sort((a, b) => a.number - b.number).map(publicVolume);
 }
 
 export function getWork(id) {
@@ -98,6 +100,94 @@ function stats(content) {
   return { words, chapterCount: (content.chapters || []).length };
 }
 
+// ---------------------------------------------------------------- Versions
+const MAX_HISTORY = 20;
+const normTitle = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+// Empreinte du TEXTE d'un chapitre : ignore balises, découpage en paragraphes, espaces et variantes d'apostrophes,
+// pour que seul un vrai changement du récit compte comme « modifié ».
+export const chapterText = (ch) => (ch.blocks || []).map((b) => String(b.html || '')).join(' ')
+  .replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/[’‘ʼ]/g, "'").replace(/[“”«»]/g, '"').replace(/[\s\u00a0\u202f]+/g, ' ').trim();
+const chapterHash = (ch) => crypto.createHash('sha1').update(chapterText(ch)).digest('hex').slice(0, 16);
+const readContent = (id) => JSON.parse(fs.readFileSync(path.join(VOL_DIR, `${id}.json`), 'utf8'));
+
+/**
+ * Compare l'ancien et le nouveau contenu chapitre par chapitre (par titre).
+ * Renvoie les infos par chapitre (date de dernière modification) et le résumé des changements.
+ */
+function diffContent(prev, prevInfo, next, at, since) {
+  const prevByTitle = new Map(prev.chapters.map((ch, i) => [normTitle(ch.title), { ch, hash: chapterHash(ch), info: prevInfo?.[i] }]));
+  const added = [], modified = [];
+  const chapterInfo = next.chapters.map((ch) => {
+    const hash = chapterHash(ch);
+    const old = prevByTitle.get(normTitle(ch.title));
+    if (!old) { added.push(ch.title); return { title: ch.title, hash, updatedAt: at, status: 'nouveau' }; }
+    if (old.hash !== hash) { modified.push(ch.title); return { title: ch.title, hash, updatedAt: at, status: 'modifié' }; }
+    return { title: ch.title, hash, updatedAt: old.info?.updatedAt || since, status: old.info?.status || null };
+  });
+  const nextTitles = new Set(next.chapters.map((ch) => normTitle(ch.title)));
+  const removed = prev.chapters.filter((ch) => !nextTitles.has(normTitle(ch.title))).map((ch) => ch.title);
+  const frontChanged = JSON.stringify(prev.front || []) !== JSON.stringify(next.front || []);
+  return { chapterInfo, added, modified, removed, frontChanged, wordsDelta: stats(next).words - stats(prev).words };
+}
+
+function initialChapterInfo(content, at) {
+  return content.chapters.map((ch) => ({ title: ch.title, hash: chapterHash(ch), updatedAt: at, status: null }));
+}
+
+/** Archive le contenu actuel d'un tome avant de le remplacer. */
+function archive(v, content, reason) {
+  const hid = newId();
+  const file = `${v.id}-${hid}.json`;
+  writeAtomic(path.join(HISTORY_DIR, file), JSON.stringify(content));
+  v.history ||= [];
+  v.history.unshift({ id: hid, version: v.version || '', savedAt: new Date().toISOString(), contentDate: v.contentUpdatedAt || v.createdAt, reason, file, ...stats(content), chapterInfo: v.chapterInfo || null, changes: v.lastChanges || null });
+  for (const old of v.history.splice(MAX_HISTORY)) fs.rmSync(path.join(HISTORY_DIR, old.file), { force: true });
+}
+
+/** Remplace le contenu d'un tome en gardant l'ancienne version et en notant les changements. */
+function replaceContent(v, content, { version, reason = 'import' } = {}) {
+  const prev = readContent(v.id);
+  const now = new Date().toISOString();
+  const d = diffContent(prev, v.chapterInfo, content, now, v.contentUpdatedAt || v.createdAt);
+  const changed = d.added.length || d.modified.length || d.removed.length || d.frontChanged;
+  if (!changed) return false;
+  archive(v, prev, reason);
+  writeAtomic(path.join(VOL_DIR, `${v.id}.json`), JSON.stringify(content));
+  Object.assign(v, stats(content));
+  v.chapterInfo = d.chapterInfo;
+  v.lastChanges = { at: now, fromVersion: v.history[0].version, toVersion: version ?? v.version, added: d.added, modified: d.modified, removed: d.removed, frontChanged: d.frontChanged, wordsDelta: d.wordsDelta, reason };
+  v.contentUpdatedAt = now;
+  return true;
+}
+
+export function getHistory(id) {
+  const v = db.volumes.find((x) => x.id === id);
+  return v ? (v.history || []).map(({ file, chapterInfo, ...h }) => h) : null;
+}
+
+/** Restaure une ancienne version (la version actuelle est archivée à son tour). */
+export function restoreVersion(id, hid) {
+  const v = db.volumes.find((x) => x.id === id);
+  const h = v?.history?.find((x) => x.id === hid);
+  if (!v || !h) return null;
+  const content = JSON.parse(fs.readFileSync(path.join(HISTORY_DIR, h.file), 'utf8'));
+  const version = h.version;
+  replaceContent(v, content, { version, reason: `restauration de la version ${h.version || 'précédente'}` });
+  v.version = version;
+  v.updatedAt = new Date().toISOString();
+  const w = db.works.find((x) => x.id === v.workId);
+  if (w) w.updatedAt = v.updatedAt;
+  save();
+  return publicVolume(v);
+}
+
+export function getHistoryContent(id, hid) {
+  const v = db.volumes.find((x) => x.id === id);
+  const h = v?.history?.find((x) => x.id === hid);
+  if (!h) return null;
+  return { ...v, version: h.version, content: JSON.parse(fs.readFileSync(path.join(HISTORY_DIR, h.file), 'utf8')), work: db.works.find((w) => w.id === v.workId), archived: { id: h.id, savedAt: h.savedAt } };
+}
+
 function validateContent(c) {
   if (!c || !Array.isArray(c.chapters)) throw Object.assign(new Error('Contenu invalide'), { status: 400 });
   return { front: Array.isArray(c.front) ? c.front : [], chapters: c.chapters.map((ch) => ({ title: String(ch.title || ''), blocks: Array.isArray(ch.blocks) ? ch.blocks : [] })) };
@@ -109,39 +199,36 @@ export function createVolume(workId, body) {
   const content = validateContent(body.content);
   const now = new Date().toISOString();
   const nextNum = Math.max(0, ...db.volumes.filter((v) => v.workId === workId).map((v) => v.number)) + 1;
-  const v = { id: newId(), workId, number: nextNum, title: '', subtitle: '', summary: '', version: '', ...pick(body, VOL_FIELDS), cover: null, ...stats(content), createdAt: now, updatedAt: now };
+  const v = { id: newId(), workId, number: nextNum, title: '', subtitle: '', summary: '', version: '', ...pick(body, VOL_FIELDS), cover: null, ...stats(content), createdAt: now, updatedAt: now, contentUpdatedAt: now, chapterInfo: initialChapterInfo(content, now), history: [], lastChanges: null };
   v.number = Number(v.number) || nextNum;
   if (body.coverDataUrl) v.cover = saveCover(body.coverDataUrl);
   writeAtomic(path.join(VOL_DIR, `${v.id}.json`), JSON.stringify(content));
   db.volumes.push(v);
   w.updatedAt = now;
   save();
-  return v;
+  return publicVolume(v);
 }
 
 export function getVolume(id) {
   const v = db.volumes.find((x) => x.id === id);
   if (!v) return null;
   const content = JSON.parse(fs.readFileSync(path.join(VOL_DIR, `${id}.json`), 'utf8'));
-  return { ...v, content, work: db.works.find((w) => w.id === v.workId) };
+  return { ...publicVolume(v), content, work: db.works.find((w) => w.id === v.workId) };
 }
 
 export function updateVolume(id, body) {
   const v = db.volumes.find((x) => x.id === id);
   if (!v) return null;
+  // Le contenu est archivé avec son ANCIEN numéro de version, avant d'appliquer les nouvelles infos.
+  if (body.content) replaceContent(v, validateContent(body.content), { version: body.version });
   Object.assign(v, pick(body, VOL_FIELDS), { updatedAt: new Date().toISOString() });
   v.number = Number(v.number) || 1;
-  if (body.content) {
-    const content = validateContent(body.content);
-    writeAtomic(path.join(VOL_DIR, `${id}.json`), JSON.stringify(content));
-    Object.assign(v, stats(content));
-  }
   if (body.coverDataUrl) v.cover = saveCover(body.coverDataUrl, v.cover);
   if (body.removeCover) { removeCover(v.cover); v.cover = null; }
   const w = db.works.find((x) => x.id === v.workId);
   if (w) w.updatedAt = v.updatedAt;
   save();
-  return v;
+  return publicVolume(v);
 }
 
 export function deleteVolume(id, persist = true) {
@@ -149,6 +236,7 @@ export function deleteVolume(id, persist = true) {
   if (!v) return false;
   removeCover(v.cover);
   fs.rmSync(path.join(VOL_DIR, `${id}.json`), { force: true });
+  for (const h of v.history || []) fs.rmSync(path.join(HISTORY_DIR, h.file), { force: true });
   db.volumes = db.volumes.filter((x) => x.id !== id);
   if (persist) save();
   return true;

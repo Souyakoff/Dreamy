@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAdmin } from '../admin';
 import type { CodexEntry, CodexType } from '../types';
 import { applyDocumentTheme, resolveTheme, themeTitle } from '../themes';
@@ -24,6 +24,11 @@ export function CodexPage() {
   const [safe, setSafe] = useState(() => getSpoilerSafe(id));
   const [editing, setEditing] = useState<CodexEntry | 'new' | null>(null);
   const [detecting, setDetecting] = useState(false);
+  // Lien « chercher les nouveaux noms » après une mise à jour de tome.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get('detecter') === '1' && entries && volumes) { setParams({}, { replace: true }); login().then((ok) => ok && setDetecting(true)); }
+  }, [params, entries, volumes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const theme = work ? resolveTheme(work) : null;
   useEffect(() => { if (theme) applyDocumentTheme(theme); return () => applyDocumentTheme('classique'); }, [theme]);

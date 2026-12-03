@@ -1,4 +1,4 @@
-import type { CodexEntry, Volume, VolumeMeta, Work } from './types';
+import type { CodexEntry, Volume, VolumeMeta, VersionEntry, Work } from './types';
 
 const PW_KEY = 'dreamy:admin';
 export const getPassword = () => { try { return sessionStorage.getItem(PW_KEY) || ''; } catch { return ''; } };
@@ -23,7 +23,9 @@ export const api = {
   updateWork: (id: string, b: Partial<Work> & { coverDataUrl?: string; removeCover?: boolean }) => req<Work>('PATCH', `/api/works/${id}`, b),
   deleteWork: (id: string) => req('DELETE', `/api/works/${id}`),
   createVolume: (workId: string, b: object) => req<VolumeMeta>('POST', `/api/works/${workId}/volumes`, b),
-  volume: (id: string) => req<Volume>('GET', `/api/volumes/${id}`),
+  volume: (id: string, version?: string) => req<Volume & { archived?: { id: string; savedAt: string } }>('GET', `/api/volumes/${id}${version ? `?version=${encodeURIComponent(version)}` : ''}`),
+  history: (id: string) => req<VersionEntry[]>('GET', `/api/volumes/${id}/history`),
+  restoreVersion: (id: string, hid: string) => req<VolumeMeta>('POST', `/api/volumes/${id}/restore/${hid}`),
   updateVolume: (id: string, b: object) => req<VolumeMeta>('PATCH', `/api/volumes/${id}`, b),
   deleteVolume: (id: string) => req('DELETE', `/api/volumes/${id}`),
   codex: (workId: string) => req<CodexEntry[]>('GET', `/api/works/${workId}/codex`),

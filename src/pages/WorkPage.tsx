@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAdmin } from '../admin';
 import type { VolumeMeta, Work } from '../types';
@@ -7,6 +7,8 @@ import { Book } from '../components/Book';
 import { CoverPicker } from '../components/CoverPicker';
 import { WorkEditDialog } from '../components/WorkForm';
 import { ExportDialog } from '../components/ExportDialog';
+import { ChangesSummary, HistoryDialog } from '../components/HistoryDialog';
+import { fmtDate, newForReader } from '../reader/versions';
 import { toRoman } from '../import/structure';
 import { applyDocumentTheme, resolveTheme, themeTitle } from '../themes';
 
@@ -29,6 +31,9 @@ export function WorkPage() {
   const [exporting, setExporting] = useState<{ kind: 'tome' | 'oeuvre'; id: string; title: string } | null>(null);
 
   const [codexCount, setCodexCount] = useState<number | null>(null);
+  const [history, setHistory] = useState<VolumeMeta | null>(null);
+  const [params, setParams] = useSearchParams();
+  const updatedId = params.get('maj');
   useEffect(() => { api.codex(id).then((l) => setCodexCount(l.length)).catch(() => setCodexCount(null)); }, [id]);
   const load = useCallback(() => api.work(id).then(setWork).catch((e) => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
@@ -53,6 +58,22 @@ export function WorkPage() {
   return (
     <div className="work-page">
       <Link to="/" className="back-link">← Bibliothèque</Link>
+      {updatedId && vols.find((v) => v.id === updatedId)?.lastChanges && (() => {
+        const v = vols.find((x) => x.id === updatedId)!;
+        const c = v.lastChanges!;
+        return (
+          <div className="update-banner">
+            <button className="icon-btn ub-close" onClick={() => setParams({})} title="Fermer">✕</button>
+            <strong>✨ Tome {toRoman(v.number)} mis à jour{c.toVersion ? ` — version ${c.toVersion}` : ''}</strong>
+            <ChangesSummary c={c} />
+            <div className="ub-actions">
+              {c.added.length > 0 && <Link className="btn btn-gold" to={`/lire/${v.id}?chapitre=${v.chapterInfo?.findIndex((x) => x.title === c.added[0]) ?? 0}`}>Lire « {c.added[0]} »</Link>}
+              <Link className="btn" to={`/oeuvre/${work.id}/codex?detecter=1`}>🔍 Chercher les nouveaux noms pour le codex</Link>
+              <button className="link-btn" onClick={() => setHistory(v)}>Voir l’historique</button>
+            </div>
+          </div>
+        );
+      })()}
       <section className="work-head">
         <div className="work-cover">
           <Book size="lg" info={{ title: work.title, subtitle: work.subtitle, author: work.author, fandom: work.fandom, image: work.cover || vols[0]?.cover, theme: theme! }} />
@@ -92,18 +113,22 @@ export function WorkPage() {
           <div className="shelf-books">
             {vols.map((v) => {
               const p = progressOf(v.id);
+              const fresh = newForReader(v);
               return (
                 <div className="volume-item" key={v.id}>
                   <Link to={`/lire/${v.id}`} className="shelf-item">
                     <Book size="md" info={{ title: work.title, author: work.author, fandom: work.fandom, volume: v.number, image: coverOf(v), theme: theme! }} />
+                    {fresh.length > 0 && <span className="new-badge">✨ {fresh.length} nouveauté{fresh.length > 1 ? 's' : ''}</span>}
                     {p && <div className="progress-bar"><i style={{ width: `${Math.min(100, (p.page / Math.max(1, p.total - 1)) * 100)}%` }} /></div>}
                   </Link>
                   <div className="shelf-label">
                     <strong>Tome {toRoman(v.number)}{v.title ? ` — ${v.title}` : ''}</strong>
                     <span>{v.chapterCount} chapitre{v.chapterCount > 1 ? 's' : ''} · {fmtWords(v.words)}</span>
-                    {v.version && <span>Version {v.version}</span>}
+                    {v.version && <span>Version {v.version}{v.contentUpdatedAt && v.contentUpdatedAt !== v.createdAt ? ` · mise à jour le ${fmtDate(v.contentUpdatedAt)}` : ''}</span>}
+                    {fresh.length > 0 && <span className="fresh">Nouveau depuis ta lecture : {fresh.map((f) => f.info.title.split(/\s[—–-]\s/)[0]).join(', ')}</span>}
                     {bookmarkCount(v.id) > 0 && <span>🔖 {bookmarkCount(v.id)} marque-page{bookmarkCount(v.id) > 1 ? 's' : ''}</span>}
                     <span className="vol-admin">
+                      <button className="link-btn" onClick={() => setHistory(v)}>historique{v.versions ? ` (${v.versions + 1})` : ''}</button>
                       <button className="link-btn" onClick={() => setExporting({ kind: 'tome', id: v.id, title: `${work.title} — Tome ${toRoman(v.number)}` })}>PDF</button>
                       <button className="link-btn" onClick={() => guard(() => setEditVol(v))}>modifier</button>
                       <button className="link-btn" onClick={() => guard(() => nav(`/importer?volume=${v.id}`))}>remplacer le texte</button>
@@ -117,6 +142,7 @@ export function WorkPage() {
         </div>
       </section>
 
+      {history && <HistoryDialog vol={vols.find((x) => x.id === history.id) || history} onClose={() => setHistory(null)} onRestored={() => { setHistory(null); setParams({ maj: history.id }); load(); }} />}
       {exporting && <ExportDialog {...exporting} theme={theme!} onClose={() => setExporting(null)} />}
       {editing && <WorkEditDialog work={work} onClose={() => setEditing(false)} onSave={async (p) => { await api.updateWork(work.id, p); setEditing(false); load(); }} />}
       {editVol && <VolumeEditDialog vol={editVol} onClose={() => setEditVol(null)} onSaved={() => { setEditVol(null); load(); }} isAdmin={isAdmin} />}

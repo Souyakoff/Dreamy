@@ -3,6 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAdmin } from '../admin';
 import { applyDocumentTheme } from '../themes';
+import { diffContent, signed } from '../reader/versions';
+import { useMemo } from 'react';
 import type { Volume, Work } from '../types';
 import { importFile, toRoman, type ImportDraft } from '../import/structure';
 import { WorkFieldsEditor, fieldsToPayload, workToFields, type WorkFields } from '../components/WorkForm';
@@ -69,6 +71,19 @@ export function ImportPage() {
 
   const existingVolume = target !== 'new' ? works.find((w) => w.id === target)?.volumes.find((v) => v.number === Number(vf.number)) : undefined;
 
+  // Texte actuel du tome qui va être remplacé, pour montrer ce qui change.
+  const [previous, setPrevious] = useState<Volume | null>(null);
+  const previousId = replacing?.id || (existingVolume && updateExisting ? existingVolume.id : null);
+  useEffect(() => {
+    if (!previousId) { setPrevious(null); return; }
+    if (replacing?.id === previousId) { setPrevious(replacing); return; }
+    api.volume(previousId).then(setPrevious).catch(() => setPrevious(null));
+  }, [previousId, replacing]);
+  const diff = useMemo(() => {
+    if (!draft || !previous) return null;
+    return diffContent(previous.content, { front: keepFront ? draft.content.front : [], chapters: draft.content.chapters.filter((_, i) => include[i]) });
+  }, [draft, previous, keepFront, include]);
+
   const save = async () => {
     if (!draft) return;
     if (authRequired && !isAdmin && !(await login())) return;
@@ -78,12 +93,12 @@ export function ImportPage() {
       if (!content.chapters.length) throw new Error('Sélectionne au moins un chapitre.');
       if (replacing) {
         await api.updateVolume(replacing.id, { content, ...(vf.version ? { version: vf.version } : {}) });
-        nav(`/oeuvre/${replacing.workId}`);
+        nav(`/oeuvre/${replacing.workId}?maj=${replacing.id}`);
         return;
       }
       if (existingVolume && updateExisting) {
         await api.updateVolume(existingVolume.id, { content, ...(vf.version ? { version: vf.version } : {}), ...(vf.title ? { title: vf.title.trim() } : {}) });
-        nav(`/oeuvre/${target}`);
+        nav(`/oeuvre/${target}?maj=${existingVolume.id}`);
         return;
       }
       let workId = target;
@@ -171,6 +186,21 @@ export function ImportPage() {
                 <span><strong>Le tome {toRoman(existingVolume.number)} existe déjà{existingVolume.version ? ` (version ${existingVolume.version})` : ''}</strong>
                   <small>Coché : son texte est mis à jour (couverture et progression de lecture conservées). Décoché : un nouveau tome est créé.</small></span>
               </label>
+            )}
+            {diff && previous && (
+              <div className={`diff-box ${diff.same ? 'same' : ''}`}>
+                <strong>{diff.same ? 'Aucun changement dans le texte' : `Changements par rapport à la version ${previous.version || 'actuelle'}`}</strong>
+                {diff.same ? <small>Le texte est identique : aucune nouvelle version ne sera créée.</small> : (
+                  <ul>
+                    {diff.added.length > 0 && <li className="d-add">+ {diff.added.length} chapitre{diff.added.length > 1 ? 's' : ''} ajouté{diff.added.length > 1 ? 's' : ''} : {diff.added.join(', ')}</li>}
+                    {diff.modified.length > 0 && <li className="d-mod">✎ {diff.modified.length} modifié{diff.modified.length > 1 ? 's' : ''} : {diff.modified.join(', ')}</li>}
+                    {diff.removed.length > 0 && <li className="d-del">− {diff.removed.length} retiré{diff.removed.length > 1 ? 's' : ''} : {diff.removed.join(', ')}</li>}
+                    <li className="d-words">{signed(diff.wordsDelta)} mots</li>
+                  </ul>
+                )}
+                {!diff.same && <small>L’ancienne version est conservée dans l’historique du tome : tu pourras y revenir à tout moment.</small>}
+                {!diff.same && previous.version && vf.version === previous.version && <small className="d-warn">Pense à changer le numéro de version ({previous.version} → ?) pour t’y retrouver.</small>}
+              </div>
             )}
             <div className="save-row">
               <button className="btn btn-gold big" onClick={save} disabled={saving}>{saving ? 'Mise en rayon…' : replacing || (existingVolume && updateExisting) ? 'Mettre à jour le tome' : 'Ranger dans la bibliothèque'}</button>

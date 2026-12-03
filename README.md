@@ -39,7 +39,13 @@ peut contenir plusieurs **tomes**, et se lit dans un **livre dont on tourne vrai
   Le PDF reprend exactement la mise en page du lecteur (couverture, sommaire numéroté, chapitres, quatrième de couverture),
   avec du vrai texte sélectionnable. Il est généré par Microsoft Edge ou Google Chrome, déjà présents sur la plupart des PC,
   sans rien télécharger de plus ; sinon, le site ouvre l'impression du navigateur (« Enregistrer au format PDF »).
-- **Mise à jour d'un tome** : réimporter une nouvelle version d'un tome existant remplace son texte en gardant sa couverture.
+- **Mise à jour d'un tome et historique des versions** : réimporter une nouvelle version d'un tome remplace son texte
+  en gardant sa couverture, après un **aperçu des changements** (chapitres ajoutés, modifiés, retirés, mots en plus).
+  - Chaque ancienne version est **archivée** (20 par tome) : bouton « historique » sous le tome pour la relire ou la **restaurer**.
+  - Seuls les vrais changements du récit comptent (le découpage en paragraphes ou les espaces sont ignorés).
+  - Après une mise à jour : bandeau récapitulatif, badge « ✨ nouveautés » sur le tome, et dans le lecteur un message
+    « Nouveau depuis ta dernière lecture » avec les chapitres marqués *Nouveau* / *Modifié* dans le sommaire.
+  - Raccourci pour chercher les nouveaux noms à ajouter au codex.
 - **Couvertures** : image importée (œuvre et/ou tome) ou, à défaut, une couverture générée automatiquement dans le style du thème.
 - **10 thèmes visuels** : Classique, Post-apocalyptique, Fantasy, Dark fantasy, Science-fiction, Cyberpunk, Horreur, Romance, Steampunk, Noir/Polar.
   Chaque thème change les polices, le papier des pages (taches, parchemin, grille, néons…), les lettrines, les ornements,
@@ -81,7 +87,7 @@ Variables d'environnement :
 | `CHROME_PATH` | Chemin d'un Chrome/Chromium pour l'export PDF, si Edge ou Chrome ne sont pas trouvés automatiquement (serveur Linux…). |
 
 Les données sont des fichiers simples dans `data/` : `db.json` (œuvres et tomes), `volumes/*.json` (texte), `covers/*` (images),
-`exports/*` (PDF déjà générés, gardés en cache ; ce dossier peut être vidé sans risque).
+`history/*` (anciennes versions des tomes), `exports/*` (PDF déjà générés, gardés en cache ; ce dossier peut être vidé sans risque).
 Pour sauvegarder la bibliothèque, il suffit de copier ce dossier. Il est exclu de git.
 
 ## Bien préparer un manuscrit Word

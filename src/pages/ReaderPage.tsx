@@ -12,8 +12,9 @@ export function ReaderPage() {
   const nav = useNavigate();
   const [vol, setVol] = useState<Volume | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { setVol(null); api.volume(id).then(setVol).catch((e) => setError(e.message)); }, [id]);
   const [params] = useSearchParams();
+  const version = params.get('version');
+  useEffect(() => { setVol(null); api.volume(id, version || undefined).then(setVol).catch((e) => setError(e.message)); }, [id, version]);
   const startChapter = params.get('chapitre') !== null ? Number(params.get('chapitre')) : null;
   const [codex, setCodex] = useState<CodexEntry[] | null>(null);
   useEffect(() => { if (vol) api.codex(vol.workId).then(setCodex).catch(() => setCodex([])); }, [vol]);
@@ -39,5 +40,7 @@ export function ReaderPage() {
 
   if (error) return <div className="empty"><h2>Tome introuvable</h2><p>{error}</p><Link to="/">Retour</Link></div>;
   if (!vol || !meta || !codex) return <div className="reader"><div className="paginating">Ouverture du livre…</div></div>;
-  return <Reader volumeId={vol.id} workId={vol.workId} codex={codex} startChapter={startChapter} content={vol.content} meta={meta} theme={theme} workTheme={workTheme} onThemeChange={changeTheme} onClose={() => nav(`/oeuvre/${vol.workId}`)} />;
+  return <Reader key={version || 'current'} volumeId={version ? `${vol.id}~${version}` : vol.id} workId={vol.workId}
+    chapterInfo={version ? undefined : vol.chapterInfo}
+    archived={version && (vol as typeof vol & { archived?: { savedAt: string } }).archived ? { label: `Ancienne version ${vol.version || ''} (remplacée le ${new Date((vol as typeof vol & { archived: { savedAt: string } }).archived.savedAt).toLocaleDateString('fr-FR')})`, backTo: `/lire/${vol.id}` } : null} codex={codex} startChapter={startChapter} content={vol.content} meta={meta} theme={theme} workTheme={workTheme} onThemeChange={changeTheme} onClose={() => nav(`/oeuvre/${vol.workId}`)} />;
 }

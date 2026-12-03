@@ -4,7 +4,8 @@ import { anchorKey, paginate, pageForAnchor, splitChapterTitle, type BookMeta, t
 import { pageSound } from './sound';
 import { pagesToHtml } from './book';
 import { ExportDialog } from '../components/ExportDialog';
-import type { CodexEntry, VolumeContent } from '../types';
+import type { ChapterInfo, CodexEntry, VolumeContent } from '../types';
+import { changedSince, getSeen, markSeen } from './versions';
 import { codexType } from '../codex/codex';
 import { Link } from 'react-router-dom';
 import { THEMES, ensureThemeFonts, themeById } from '../themes';
@@ -41,10 +42,13 @@ const plainText = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&nbsp
 interface Props {
   volumeId: string; workId: string; content: VolumeContent; meta: BookMeta; theme: string; workTheme: string;
   codex: CodexEntry[]; startChapter?: number | null;
+  chapterInfo?: ChapterInfo[];
+  /** Lecture d'une ancienne version archivée (lecture seule). */
+  archived?: { label: string; backTo: string } | null;
   onThemeChange: (t: string | null) => void; onClose: () => void;
 }
 
-export function Reader({ volumeId, workId, content, meta, theme, workTheme, codex, startChapter, onThemeChange, onClose }: Props) {
+export function Reader({ volumeId, workId, content, meta, theme, workTheme, codex, startChapter, chapterInfo, archived, onThemeChange, onClose }: Props) {
   const [scale, setScale] = useState(() => storage.get('dreamy:fontScale', 1));
   const [sound, setSound] = useState(() => storage.get('dreamy:sound', true));
   const textScale = themeById(theme).textScale;
@@ -56,6 +60,12 @@ export function Reader({ volumeId, workId, content, meta, theme, workTheme, code
   const codexRef = useRef(codex);
   codexRef.current = codex;
   const startChapterRef = useRef(startChapter ?? null);
+  // Nouveautés depuis la dernière lecture (date lue AVANT de la mettre à jour).
+  const [since] = useState(() => (archived ? null : getSeen(volumeId)));
+  useEffect(() => { if (!archived) markSeen(volumeId); }, [volumeId, archived]);
+  const changed = useMemo(() => changedSince(chapterInfo, since), [chapterInfo, since]);
+  const changedIdx = useMemo(() => new Map(changed.map((c) => [c.index, c.info.status])), [changed]);
+  const [newsOpen, setNewsOpen] = useState(true);
   const [layout, setLayout] = useState<Layout | null>(null);
   const [page, setPage] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
@@ -276,7 +286,7 @@ export function Reader({ volumeId, workId, content, meta, theme, workTheme, code
           <button className="icon-btn" onClick={() => changeScale(-0.1)} title="Texte plus petit">A−</button>
           <button className="icon-btn" onClick={() => changeScale(0.1)} title="Texte plus grand">A+</button>
           <button className="icon-btn" onClick={toggleSound} title="Son des pages">{sound ? '🔊' : '🔈'}</button>
-          <button className="icon-btn hide-sm" onClick={() => setExportOpen(true)} title="Exporter ce tome en PDF">⬇</button>
+          {!archived && <button className="icon-btn hide-sm" onClick={() => setExportOpen(true)} title="Exporter ce tome en PDF">⬇</button>}
           <button className="icon-btn hide-sm" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())} title="Plein écran">⛶</button>
         </div>
       </header>
@@ -302,6 +312,18 @@ export function Reader({ volumeId, workId, content, meta, theme, workTheme, code
         </div>
         {dims.spread && <button className="nav-arrow next" onClick={() => flipRef.current?.flipNext()} disabled={page >= total - 1} aria-label="Page suivante">›</button>}
       </div>
+
+      {archived && (
+        <div className="archived-banner">📜 {archived.label} — lecture seule · <a href={archived.backTo}>revenir à la version actuelle</a></div>
+      )}
+      {!archived && newsOpen && changed.length > 0 && layout && (
+        <div className="news-toast">
+          <button className="icon-btn" onClick={() => setNewsOpen(false)} title="Fermer">✕</button>
+          <strong>✨ Nouveau depuis ta dernière lecture</strong>
+          <span>{changed.map((c) => `${c.info.title}${c.info.status === 'modifié' ? ' (modifié)' : ''}`).join(' · ')}</span>
+          <button className="btn btn-gold" onClick={() => { setNewsOpen(false); goto(layout.chapterStarts[changed[0].index], false); }}>Aller à « {changed[0].info.title} »</button>
+        </div>
+      )}
 
       <footer className="reader-foot">
         <span className="foot-chapter">{isClosed ? 'Livre fermé' : currentChapter >= 0 && layout ? splitChapterTitle(layout.chapterTitles[currentChapter], currentChapter).title : meta.workTitle}</span>
@@ -388,7 +410,7 @@ export function Reader({ volumeId, workId, content, meta, theme, workTheme, code
                 return (
                   <li key={i} className={i === currentChapter ? 'current' : ''}>
                     <button onClick={() => { setTocOpen(false); goto(layout.chapterStarts[i], Math.abs(layout.chapterStarts[i] - page) < 6); }}>
-                      <small>{label}</small><span>{title}</span><em>{layout.chapterStarts[i]}</em>
+                      <small>{label}{changedIdx.get(i) && <b className={`toc-new ${changedIdx.get(i) === 'modifié' ? 'mod' : ''}`}>{changedIdx.get(i) === 'modifié' ? 'Modifié' : 'Nouveau'}</b>}</small><span>{title}</span><em>{layout.chapterStarts[i]}</em>
                     </button>
                   </li>
                 );
